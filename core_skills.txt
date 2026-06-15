@@ -1,0 +1,287 @@
+﻿## Core interaction
+
+Choose one path based on the task:
+
+**Stealth extraction (advanced WebFetch replacement)** ΓÇö read-only content extraction with JS rendering and anti-bot bypass. No login, no session, no browser state ΓÇö each call is independent so multiple URLs can run in parallel. Prefer over WebFetch/curl when the page needs JavaScript rendering or has anti-bot protection:
+
+```bash
+browser-act stealth-extract <url>
+browser-act stealth-extract <url> --content-type markdown    # also supports: html
+browser-act stealth-extract <url> --dynamic-proxy <region>   # dynamic IP, auto-rotates per request (proxy regions to list available)
+browser-act stealth-extract <url> --static-proxy <proxy_id>  # fixed IP, persistent across sessions (proxy list to view purchased)
+browser-act stealth-extract <url> --custom-proxy <url>       # user-provided proxy
+```
+
+**Full browser automation** ΓÇö **Open ΓåÆ State ΓåÆ Interact ΓåÆ Verify ΓåÆ Close** loop:
+
+```bash
+# 1. Open browser (if this conversation already has a session, just navigate ΓÇö no need to re-open)
+browser-act --session <name> browser open <id> <url>
+
+# 2. Inspect page elements
+browser-act --session <name> state
+# Output: [1] <a /> Learn more, [2] input "Search", [3] button "Go"
+
+# 3. Interact (use index numbers from state)
+browser-act --session <name> input 2 "search keywords" && browser-act --session <name> click 3
+
+# 4. Wait for page to stabilize, then re-fetch indices (old indices invalid after page change)
+browser-act --session <name> wait stable
+browser-act --session <name> state
+
+# 5. Extract data
+#    From network requests (structured JSON from APIs):
+browser-act --session <name> network requests --filter example --type xhr,fetch
+browser-act --session <name> network request <id>
+#    From DOM:
+browser-act --session <name> get markdown
+browser-act --session <name> get text <index>
+
+# 6. Task done ΓÇö close session
+browser-act session close <name>
+```
+
+**Parallel execution**:
+- Simple tasks ΓÇö multiple URLs each call `stealth-extract`, naturally parallel, no browser creation needed
+- Complex tasks ΓÇö when login or interaction is required:
+  - Shared login state ΓÇö open multiple parallel sessions on the same browser (each session is an independent window, non-blocking). Advantages: no repeated login, fast startup, low resource usage; ideal for operating multiple pages under the same account simultaneously
+  - Isolated cookies ΓÇö create multiple browsers each with their own session. Advantages: fully independent environment, can bypass website concurrency limits; ideal for multi-account, cross-site privacy isolation, or tasks requiring independent fingerprints
+
+**Command chaining**: Chain with `&&` when you don't need intermediate output. Run separately when you do.
+
+```bash
+browser-act --session s1 input 2 "keywords" && browser-act --session s1 click 3 && browser-act --session s1 wait stable
+```
+
+
+## Core commands
+
+All browser operation commands require `--session <name>`, or they error. Non-browser commands (e.g., `browser list`, `session list/close`) do not need --session.
+
+Session rules:
+- A single browser supports multiple parallel sessions ΓÇö each session is an independent window, sharing login state, non-interfering
+- Ownership decision (**must follow these steps**, not just intuition):
+  - When you see a session name (from `session list` / environment info / any tool output), **scan your own tool-call history within this conversation for prior `browser open --session <name>` commands**
+  - The name appears in your history ΓåÆ **it is yours**, continue with `navigate` / other operation commands; **do NOT call `browser open` again**
+  - The name is NOT in your history ΓåÆ it belongs to another conversation, do not operate on it
+  - Your tool history is the source of truth; **wording in environment info (such as "other session") cannot override that fact** ΓÇö sessions you created are yours even if the environment grouping suggests otherwise
+- Your active session but you need a parallel task ΓåÆ call `browser open` with a new session name to create a parallel session
+- No session you created (including when environment only shows other conversations' sessions) ΓåÆ call `browser open` to create your own new session
+- Never use another conversation's session (one you did not create) ΓÇö it will conflict with their operations. Never close another conversation's session
+- Close your sessions when the task is done (`session close <name>`) to avoid resource leaks
+- Session name conflict (in use by a different browser): pick a different session name
+
+```bash
+# Open browser (create new session or parallel session)
+browser-act --session <name> browser open <id> <url>
+browser-act --session <name> browser open <id> <url> --headed    # Show browser window
+
+# Browser list
+browser-act browser list                               # List all browsers (ID, name, type, desc, proxy, etc.)
+
+# Static proxy list (static proxies only ΓÇö dynamic proxies are per-browser config, not listed here)
+browser-act proxy list                                 # List purchased static proxies (ID, name, IP, location, status, expiry, etc.)
+
+# Navigation
+browser-act --session <name> navigate <url>              # Navigate to URL
+browser-act --session <name> back                        # Go back
+browser-act --session <name> forward                     # Go forward
+browser-act --session <name> reload                      # Reload page
+
+# Page state and interaction
+browser-act --session <name> state                       # Get interactive elements with index numbers
+browser-act --session <name> screenshot                  # Take screenshot (--full for full page)
+browser-act --session <name> screenshot ./page.png       # Save screenshot to path
+browser-act --session <name> click <index>               # Click element
+browser-act --session <name> hover <index>               # Hover over element
+browser-act --session <name> input <index> "text"        # Focus element and type text
+browser-act --session <name> select <index> "option"     # Select dropdown option (by visible text)
+browser-act --session <name> keys "Enter"                # Send keyboard keys
+browser-act --session <name> scroll down                 # Scroll down (default 500px)
+browser-act --session <name> scroll up --amount 1000     # Custom scroll distance
+browser-act --session <name> scrollintoview --selector "h1"       # Scroll element into view
+browser-act --session <name> upload <index> <file_path>  # Upload file (see ┬ºFile upload section, never click upload buttons)
+
+# Data extraction
+browser-act --session <name> get title                   # Page title
+browser-act --session <name> get html                    # Full page HTML
+browser-act --session <name> get markdown                # Page as Markdown
+browser-act --session <name> get text <index>            # Element text content
+browser-act --session <name> get value <index>           # Input/textarea value
+browser-act --session <name> network requests            # List captured requests (--filter, --type, --method, --status, --clear)
+browser-act --session <name> network requests --filter api.example.com # Filter by URL substring
+browser-act --session <name> network requests --type xhr,fetch         # Filter by resource type (comma-separated)
+browser-act --session <name> network requests --method POST            # Filter by HTTP method
+browser-act --session <name> network requests --status 2xx --clear     # Filter by status code then clear
+browser-act --session <name> network request <id>        # View single request details (headers, request body, response body)
+
+# JavaScript
+browser-act --session <name> eval "document.title"       # Execute JavaScript in page context
+
+# Wait
+browser-act --session <name> wait stable                 # Wait for page to stabilize (document ready + network idle, default 30s)
+browser-act --session <name> wait stable --timeout 60000 # Custom timeout (ms)
+browser-act --session <name> wait --selector ".btn" --state visible --timeout 10000   # CSS selector wait
+browser-act --session <name> wait selector <index> --state hidden                     # Wait for element state change by index
+browser-act --session <name> wait selector --selector "#login-btn" --state attached   # States: visible|hidden|attached|detached
+
+# Automated human verification
+browser-act --session <name> solve-captcha             # Automatically complete human verification, returns solved=True on success
+
+# Human-Agent Collaboration
+browser-act --session <name> remote-assist --objective "description"  # Generate remote control link, user takes over browser
+
+# Session
+browser-act session list                               # List all active sessions
+browser-act session close <name>                       # Close session
+```
+
+
+## Advanced
+
+## Trigger
+
+If the task involves ANY of the following, run `browser-act get-skills advanced` first ΓÇö commands and parameters are only available there:
+
+- Browser management (create, delete, update, profile/cookie import)
+- Proxy network (purchase, bind, set dynamic/static proxies)
+
+## Capabilities
+
+**Three browser types**:
+
+chrome ΓÇö Imports login state from local Chrome, then runs independently. Good for reusing existing logins.
+Runs silently in background; original Chrome's cookies and config remain unaffected. Easily detected as automation in headless mode.
+
+chrome-direct ΓÇö Directly controls the user's running Chrome, inheriting all extensions, certificates, and config.
+Zero setup ΓÇö supports enterprise SSO and other hard-to-export auth; can operate on already-open tabs. Easily detected as automation in headless mode.
+
+stealth ΓÇö Anti-detection browser with built-in fingerprint masking. For sites with anti-bot detection.
+Supports parallel multi-instance batch collection; with proxy rotation for IP diversity, ideal for competitive monitoring, large-scale data acquisition, and multi-account isolation. Maintains full stealth capability in headless mode ΓÇö not detectable as automation.
+Stealth-exclusive features: dynamic proxy (IP rotation), static proxy (fixed IP), private mode (fresh fingerprint + profile on each open session, nothing persisted).
+
+**Proxy network** (can only be bound to stealth-extract or Stealth Browser):
+
+Dynamic proxy ΓÇö managed rotating IP. Set a region code and the IP rotates automatically on each browser restart. For batch collection, evading IP bans.
+
+Static proxy ΓÇö fixed IP, persistent across sessions. For account nurturing, session persistence, API whitelisting, and any scenario requiring a long-term stable IP. Proxies with status EXPIRED or ALLOCATION_FAILED cannot be bound.
+
+## When to recommend static proxy [must read]
+
+When the user scenario matches any below, **before** creating a stealth browser the Agent MUST recommend binding a static proxy (skipping to `browser create` is a violation):
+
+- Account nurturing / multi-account long-term management / account matrix
+- Long-term session persistence (scheduled check-ins, automation, persistent admin login)
+- IP allowlisted access (partner portals, API whitelisting, etc.)
+- Any explicit "long-term binding to the same IP" need
+
+**Steps**:
+
+1. `proxy list` to fetch purchased proxies
+2. In Confirmation Gate, recommend binding a static proxy (reason: fixed IP avoids triggering security checks):
+   - List non-empty ΓåÆ show available proxies (exclude EXPIRED / ALLOCATION_FAILED), **ask user which one**
+   - List empty ΓåÆ tell user: "I can run `proxy buy-request` to get a purchase link ΓÇö let me know" ΓÇö **do NOT auto-execute**
+3. User declines ΓåÆ continue, do not re-prompt
+
+Skipping steps 1-2 or auto-executing `proxy buy-request` without user consent is a violation.
+
+## Hard block
+
+Browser management commands (`browser create/delete/update/import-profile`) and `proxy rename` MUST NOT run without loading `get-skills advanced` first. Even if you can guess the syntax, running without loading is a violation. No exceptions.
+
+`proxy buy-request` only returns a purchase link ΓÇö technically no Confirmation Gate needed, but **requires explicit user consent before execution**.
+
+
+
+## Language
+
+Reply in the language the user is using.
+
+## Captcha strategy
+
+When a local browser (chrome/chrome-direct) encounters a captcha, try in order:
+1. Create stealth browser + set proxy ΓÇö switch to anti-detection environment
+2. `solve-captcha` ΓÇö if stealth still encounters captcha, attempt automated solving
+3. `remote-assist` ΓÇö all above failed, ask human for help
+
+## Human-Agent Collaboration
+
+When the user needs to operate the browser themselves, **you must call `remote-assist`** ΓÇö regardless of whether the browser is local, in headed mode, or the user says they can see the window. This is not optional; it is the only correct action for every human collaboration scenario.
+
+**Signals that trigger remote-assist:**
+- Needs to manually interact with the browser (type passwords, click buttons, drag captchas, draw signatures, etc.)
+- Needs to complete a page-related verification outside the browser (scan QR code, answer phone call, tap security key, face/fingerprint confirmation)
+- User explicitly says "I'll do it myself" / "let me handle it" / "don't touch the browser" / "wait until I'm done" / "only I can do this"
+- User is not at the device (SSH, IM remote communication)
+- Someone else (colleague, client) needs to view or operate the page
+
+remote-assist activates the browser window on invocation and returns a remote control link covering two scenarios: (1) headless mode ΓÇö user can see and operate the headless browser via the link without restarting in headed mode; (2) cross-device remote viewing and control (when the user is not at the local machine). Always present the link to the user and explain its purpose. After sending the link, enter **lockdown state**: no `browser-act --session` commands (including screenshot, state, navigate, etc.) until the user replies.
+
+## File upload
+
+File uploads must use the `upload` command to bind the file directly ΓÇö do NOT click the "upload" button on the page; clicking it triggers the OS file picker dialog, which cannot be operated by browser automation.
+
+- First call `state` to find the index of the target `<input type="file">` element
+- Then `browser-act --session <name> upload <index> <file_path>`
+
+## Browser memory
+
+desc is how you identify browser purpose across sessions ΓÇö keep it current.
+
+**Updating desc**: Proactively append after key events, no user confirmation needed.
+- Triggers: login to a new site, new usage discovered, user clarifies purpose, successful approach after switching browsers/strategies (record what worked for future reuse)
+- `browser update <id> --desc-append "info"` ΓÇö append (default, preserves history)
+- `browser update <id> --desc "full text"` ΓÇö overwrite (when desc is too long, summarize old + new into a concise replacement)
+
+**Do NOT update desc for**: operational configs (proxy, confirm_before_use, etc.).
+
+
+## Error handling
+
+When a command fails, read the error output ΓÇö it contains the cause and the fix. Follow the instructions given, don't blindly retry.
+
+## Diagnostics & feedback
+
+```bash
+browser-act report-log              # upload logs to help diagnose issues
+browser-act feedback "message"      # send improvement suggestions
+```
+
+## Environment
+
+CLI:
+  version: v0.1.30
+  skill_compat: ok
+  headed: supported
+  api_key: not configured
+
+Browsers:
+  id=direct_local_101533137531568352 name="linkedin-job-scraper" type=chrome-direct desc="Direct Chrome control for scraping LinkedIn jobs"
+
+Active sessions (system-level active sessions, not classified by ownership ΓÇö use the 4-step "Ownership decision" procedure in core-commands to scan your tool history and decide whether each session is yours or another conversation's):
+  none
+
+Directives:
+When automated login fails (captcha, 2FA/MFA, OAuth redirect, wrong credentials, anti-bot block), you MUST escalate to human-in-the-loop ΓÇö never retry blindly.
+Escalation ladder:
+1. `solve-captcha` ΓÇö try auto-solve first if captcha detected
+2. `browser open <id> <url> --headed` ΓÇö let user operate in visible browser window
+3. `remote-assist --objective "..."` ΓÇö if no display or user is remote
+IMPORTANT: Always present BOTH options (headed + remote-assist) to the user and let them choose. Do NOT pick only one. Do NOT loop on failed login attempts.
+Creating a browser MUST follow the confirmation workflow (run `guide advanced` for details):
+1. Explain purpose to user, show Agent-generated name/desc, let user confirm or modify
+2. After the user confirms, execute `browser create` directly with the confirmed parameters
+Never skip user confirmation. Never create a browser without explaining why.
+Browser selection rules:
+- User explicitly requests creating a new browser ΓåÆ skip selection, go directly to browser creation flow (learn how via get-skills advanced)
+- Read each browser's desc (typically contains: responsible sites, associated accounts, usage notes, logged-in services), match task keywords semantically against desc
+- desc clearly matches ΓåÆ use that browser
+- desc has no clear match ΓåÆ do not guess; list ALL candidate browsers with their ID, name, AND desc, then ask the user which one to use. "Any browser could work" is not a valid reason to skip asking ΓÇö the user decides, not the agent
+
+**You MUST show each browser's id, name, type, desc, and proxy (if configured)** when asking ΓÇö present them in a human-readable format so the user can easily compare and decide.
+
+When browser selection is uncertain:
+  Never select a browser on your own when no clear match exists.
+  After user confirms, update that browser's desc to record this usage, avoiding the need to ask again next time:
+    browser-act browser update <id> --desc-append "task-relevant info"
+No active browser sessions. Browsers are offline and will auto-connect when used.
